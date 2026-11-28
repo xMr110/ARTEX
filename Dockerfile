@@ -34,6 +34,7 @@ COPY . .
 # Reuse the frontend built above; build.sh skips its own frontend step.
 COPY --from=web /src/web/out ./server/webui/dist
 ARG ARTEX_VERSION=dev
+ARG ARTEX_REVISION=
 ARG TARGETOS
 ARG TARGETARCH
 # Same flags as the release binaries job (ARTEX_COMPRESS=0, -trimpath,
@@ -43,6 +44,7 @@ RUN ARTEX_SKIP_FRONTEND=1 \
     ARTEX_COMPRESS=0 \
     ARTEX_OUTPUT=/out/artex \
     ARTEX_BUILD_VERSION="${ARTEX_VERSION}" \
+    ARTEX_REVISION="${ARTEX_REVISION}" \
     bash ./build.sh --target "${TARGETOS:-linux}/${TARGETARCH:-amd64}"
 
 # ------------------------------------------------------- third-party tools ---
@@ -160,6 +162,11 @@ RUN set -eux; \
 # ---------------------------------------------------------------- runtime ---
 FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
 ARG TARGETARCH
+ARG ARTEX_VERSION=dev
+ARG ARTEX_REVISION=
+LABEL org.opencontainers.image.title="ARTEX" \
+      org.opencontainers.image.version="${ARTEX_VERSION}" \
+      org.opencontainers.image.revision="${ARTEX_REVISION}"
 # Common tools: ripgrep / curl / vim, plus a set of recon staples (add/remove as needed).
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates ripgrep curl wget vim git jq unzip xz-utils \
@@ -280,13 +287,19 @@ RUN npm install -g "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" "@playwright/cli@
     && playwright install --with-deps chromium \
     && "$(npm root -g)/@playwright/mcp/node_modules/.bin/playwright-core" install chromium \
     && rm -rf /var/lib/apt/lists/*
-# Claude Code's published CLI runs subscription requests through the user's own
-# login. Pin the version so checkout rebuilds use a reproducible binary; update
-# this argument deliberately when upgrading Claude Code.
-# https://code.claude.com/docs/en/devcontainer#enforce-organization-policy
-ARG CLAUDE_CODE_VERSION=2.1.332
-RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
-    && claude --version
+# Claude Code is not redistributed in the default image. Operators who accept
+# its terms may opt in on a checkout build. npm ci verifies the exact package
+# and platform-native binary against the SHA-512 integrity entries in the lock.
+ARG ARTEX_WITH_CLAUDE_CODE=0
+COPY packaging/claude-code/package.json packaging/claude-code/package-lock.json /opt/artex-claude-code/
+RUN set -eux; \
+    case "${ARTEX_WITH_CLAUDE_CODE}" in \
+      0) ;; \
+      1) npm ci --prefix /opt/artex-claude-code --omit=dev --include=optional --no-audit --no-fund; \
+         ln -s /opt/artex-claude-code/node_modules/.bin/claude /usr/local/bin/claude; \
+         claude --version ;; \
+      *) echo "ARTEX_WITH_CLAUDE_CODE must be 0 or 1" >&2; exit 1 ;; \
+    esac
 ENV DISABLE_AUTOUPDATER=1
 # Agent processes run as the executor with HOME and XDG_CACHE_HOME in the data
 # directory (server/execpriv_unix.go); the browsers installed above stay in root's

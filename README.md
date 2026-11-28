@@ -16,7 +16,7 @@ and every finding stays bound to the assets and HTTP traffic that prove it.
 [![Go](https://img.shields.io/github/go-mod/go-version/BaaRai/ARTEX?color=6b34db)](go.mod)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.gg/VKyvMTcgXh)
 
-[Quick start](#quick-start) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Install](#installation) · [Configuration](#configuration) · [Security](SECURITY.md)
+[Quick start](#quick-start) · [Install guide](INSTALL.md) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Installation](#installation) · [Configuration](#configuration) · [Security](SECURITY.md)
 
 [![Join us on Discord](https://img.shields.io/badge/JOIN%20US%20ON-DISCORD-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/VKyvMTcgXh)
 
@@ -43,6 +43,9 @@ justify it, and every autonomous action passes through scope rules, approval gat
 
 ---
 
+> **Installing ARTEX for the first time?** [INSTALL.md](INSTALL.md) has the three-command Docker
+> setup, the first login with the setup token, and fixes for the most common installation errors.
+
 ## Quick start
 
 ```bash
@@ -58,6 +61,11 @@ printed at startup:
 ```bash
 docker compose logs artex | grep "Setup token"
 ```
+
+> **On Docker Desktop for Windows or macOS**, add the Desktop overlay so agent isolation holds:
+> `docker compose -f docker-compose.yml -f docker-compose.desktop.yml up -d --build`. Without it the
+> `artex` container crash-loops on the isolation self-test. See
+> [Docker Desktop on Windows and macOS](#docker-desktop-on-windows-and-macos).
 
 > Multi-arch release images (`linux/amd64`, `linux/arm64`) are published to GitHub Container
 > Registry at `ghcr.io/baarai/artex` from the next tagged release; v0.7.0 predates the publish
@@ -235,6 +243,22 @@ worker remains confined to the intent it claimed.
   - Press **Stop** when done. Everything stays in your local traffic store.
 
   </details>
+- **Opt-in shared browser with live view and take-over** (Function → Browser): disabled by default
+  (each agent run launches its own private headless browser). Opt in with `-shared-browser` or
+  `ARTEX_SHARED_BROWSER=true` to view the browser live and intervene on CAPTCHAs, email/SMS codes, 2FA,
+  or logins. No anti-bot stealth flags (`AutomationControlled` or `HeadlessChrome` user-agent rewriting)
+  are applied: when a human verification challenge appears, acting tools are refused and the agent hands
+  off via `ask_operator`; press **Take over**, complete it in the view, and **Hand back** so the agent
+  continues in the same tab (an idle operator lock or `ask_operator` hold expires automatically after
+  `-shared-browser-lock-timeout` / `ARTEX_SHARED_BROWSER_LOCK_TIMEOUT`, default `15m`). Profiles are
+  isolated per task or chat session under `<data>/browser-profiles/<scope>`, CDP is isolated over
+  `--remote-debugging-pipe` (Unix) behind a per-run token-authenticated server proxy so agent `Bash`
+  cannot drive Chromium directly, and traffic capture trusts only ARTEX's recording CA SPKI pin rather
+  than disabling certificate verification. Residual risk: because Playwright MCP runs under the same
+  executor UID as agent `Bash`, the per-run token in Playwright MCP's `--cdp-endpoint` argv is readable
+  by same-UID agent processes while the run is active; the token is revoked immediately when the run
+  ends, Chromium binds no TCP port on Unix, and the server CDP proxy enforces the operator hold and
+  active lease on every HTTP request and WebSocket message so operator take-over cannot be bypassed.
 - **Verified findings**: findings carry a POE level, a verification status and a note; a finding is
   `verified` only when a bound proof/response and verbatim evidence quotes support it. Gzip/deflate
   bodies are decoded before the quote check. The findings table supports bulk status updates, and
@@ -426,6 +450,60 @@ Pin a version with `ARTEX_IMAGE_TAG=v0.7.1` in `.env` (or `0.7.1`); unset uses `
 custom skills, copy them into a host directory and add `- ./skills:/app/skills` to the `artex`
 volumes, which overrides the built-in `/app/skills`.
 
+#### Docker Desktop on Windows and macOS
+
+Docker Desktop runs containers inside a Linux VM and serves the project's `./data`, `./keys` and
+`./skills` host directories into the container as bind mounts the server cannot lock down. The
+agent-isolation self-test (the fail-closed privilege drop) then refuses to start, so the `artex`
+container crash-loops at startup with `self-test failed ... Bash can create files in /app/data`. At
+startup the server runs as root and `chown`/`chmod`s those paths so the uid-10001 agent executor
+cannot write to them; on Docker Desktop it cannot: Windows/WSL forces the bind mount world-writable
+(`0777`) and ignores `chown`/`chmod`, while macOS serves it as a `fakeowner` filesystem that reports
+`root:root 0755` inside the container but does not enforce it, so uid 10001 can still create files.
+(That is also why the `chmod -R go-w` workaround helps on WSL but does nothing on a Mac.)
+
+Layer `docker-compose.desktop.yml` over the base file to swap those three host bind mounts for
+Docker-managed named volumes, which live inside the VM's own filesystem where the server's
+permission hardening takes effect, so isolation stays **enabled** (no `-dev-insecure-no-isolation`):
+
+If you are migrating an **existing bind-mount deployment** whose Postgres database already holds
+encrypted secrets, seed the named `keys` and `data` volumes **before the first `up`** (or set
+`ARTEX_SECRET_KEY`), otherwise ARTEX will refuse to start against a database with sealed secrets and
+an empty `keys` volume:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.desktop.yml create artex
+docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp ./keys/. artex:/app/keys
+docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp ./data/. artex:/app/data
+```
+
+Then start the stack:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.desktop.yml up -d --build
+# or, from the prebuilt image (use -f docker-compose.ghcr.yml in the migration commands above too):
+docker compose -f docker-compose.ghcr.yml -f docker-compose.desktop.yml up -d
+```
+
+Keep the same `-f` pair for every later `docker compose` command (`logs`, `up -d artex`, `down`,
+`cp`): `-f docker-compose.yml -f docker-compose.desktop.yml` for local builds, or
+`-f docker-compose.ghcr.yml -f docker-compose.desktop.yml` when running the prebuilt GHCR image. The
+named volumes persist across rebuilds, but `data` and `keys` are no longer directly browsable at the
+project path — inspect or back them up with
+`docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp artex:/app/data ./data` (and
+the same for `/app/keys`, substituting `-f docker-compose.ghcr.yml` for GHCR). `/app/skills` is seeded
+from the image's baked skills the first time the volume is created; with a local checkout you can
+refresh it with
+`docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp ./skills/. artex:/app/skills`,
+while GHCR-only installs without a checkout can either stop the stack (`down`) and remove the
+`skills` volume so the next start re-seeds built-in skills from the new image, or bind-mount a host
+directory of custom skills. **Native-Linux installs on a Linux filesystem do not need this overlay**
+— there host bind mounts enforce POSIX ownership and modes, so the default `docker-compose.yml`
+already passes the self-test and keeps `./data`, `./keys` and `./skills` on the host. (Note: Docker
+Engine inside WSL2 with the repository under `/mnt/c` hits the same `0777` bind-mount limitation as
+Docker Desktop — either use this overlay or move the repository onto WSL2's native Linux ext4
+filesystem.)
+
 For remote MCP you can choose `http` (Streamable HTTP) or `sse` (legacy SSE) in system settings.
 Legacy SSE servers usually establish the event stream with `GET /sse` and receive JSON-RPC over
 `/message?sessionId=...`; configure the URL as `/sse` and send `Authorization: Bearer <token>`.
@@ -505,62 +583,18 @@ runtime supports it.
 `ARTEX_LLM_PROVIDER` (`anthropic | openai | openai-responses | ollama | bedrock-gateway | chatgpt-plan | claude-code`), `ARTEX_LLM_MODEL`,
 `ARTEX_LLM_BASE_URL`, `ARTEX_LLM_PROXY`.
 
-**Subscription sign-in and fallback (experimental):** The **ChatGPT subscription**
-and **Claude Code subscription** profile formats use account sign-in instead of an
-API key. For a local ARTEX server, open **System → LLM**, create a ChatGPT
-subscription profile, and choose **Continue with ChatGPT**. Sign-in opens in a
-new browser tab while ARTEX stays open. This uses OpenAI's
-[Sign in with ChatGPT for open-source applications](https://developers.openai.com/siwc/quickstart)
-flow and saves its token under `ARTEX_JWT_KEY_DIR/chatgpt-plan.json` (or next to the
-ARTEX binary when that variable is unset). **Choose model** loads that account's
-visible model catalog; choose an effort level or leave **Model default**. The
-selected model must be available to the signed-in account. This ChatGPT plan
-provider is built into the checkout-built Docker image from this branch; no
-Codex CLI or OpenAI API key is needed. For a local binary, install the official
-Claude Code CLI and run `claude auth login` as the same OS
-user that runs ARTEX. For checkout-built Docker Compose, Claude Code is bundled:
+**Subscription LLM profiles (experimental):** ARTEX supports `chatgpt-plan`
+(ChatGPT sign-in) and `claude-code` (installed Claude Code CLI). Configure
+profiles in **System → LLM**, choose a model and effort, and enable the pool
+to use another profile after a recognized subscription usage-limit error.
+Provider policy refusals are terminal.
 
-```bash
-docker compose exec artex env -u ANTHROPIC_API_KEY claude auth login
-docker compose exec artex env -u ANTHROPIC_API_KEY claude auth status
-```
-
-Complete the CLI's browser login and confirm `loggedIn: true` with
-`authMethod: "claude.ai"`. Then create a Claude Code subscription profile and
-use **Choose model** for CLI suggestions, or enter an alias such as `sonnet`.
-You can set effort for this profile; **Model default** leaves the CLI's choice
-unchanged. ARTEX invokes the unmodified CLI and does not copy its credentials.
-Compose keeps Claude's login in the dedicated
-`claude_config` volume across `./update.sh` rebuilds; the ChatGPT login stays
-under the existing `./keys` mount. Protect and back up the Claude volume
-separately; `scripts/backup.sh` covers the database and `data/`, not this volume.
-See [Claude Code provider details](docs/claude-code-provider.md).
-The current login store holds one ChatGPT account per ARTEX server; Claude Code
-uses the CLI's current login for that server user.
-
-To use one subscription after the other reaches a recognized usage cap, create
-both profiles, set the preferred one **active**, keep the other **included in
-pool**, and enable **Pool settings → Enable pool**. The active profile is first;
-other profiles follow priority. If an Agent or task pins a profile, enable
-**Also fall back when a pinned config fails** or give the task an explicit
-**LLM config chain** containing both profiles. A successful sign-in is separate
-from connection testing; run **Test connection** for each profile before a
-long task. No live subscription inference is exercised by the automated tests.
-Claude Code may continue using paid extra usage after its included allowance;
-review that setting in your Anthropic plan if you expect the fallback to start
-at the included usage cap.
-
-ChatGPT's OAuth callback is fixed to `http://127.0.0.1:<ARTEX-port>/auth/callback`.
-The web sign-in button therefore requires a browser on the ARTEX host with the
-server listening on a reachable local port. For a container on that machine,
-publish the ARTEX port to host loopback and listen on `0.0.0.0` inside the
-container. A remote server needs a secure loopback callback path; this UI does
-not set up remote sign-in. On Windows, the stored ChatGPT credentials are bound
-to the OS user by DPAPI, so copying `chatgpt-plan.json` to another user or host
-will not transfer the login. Claude Code must be installed and signed in under
-the identity that runs ARTEX on the target host/container. See OpenAI's
-[self-hosted VM guidance](https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms)
-when planning a remote deployment.
+The default Docker image omits Claude Code. For a checkout-built Compose
+image, set `ARTEX_WITH_CLAUDE_CODE=1` in `.env` before building. See the
+[Claude Code provider guide](docs/claude-code-provider.md) for login commands,
+model selection, and persistence. ChatGPT sign-in uses a loopback callback
+on the ARTEX host; its credentials are encrypted under `ARTEX_JWT_KEY_DIR`
+and stored separately from Claude's login volume.
 
 **Base URL gotcha**: for the Anthropic format, enter the host **without** `/v1` (for example
 `https://api.anthropic.com`); ARTEX appends `/v1/messages`. OpenAI-format providers append
@@ -820,9 +854,18 @@ content before sharing.
 timestamped output and rotation:
 
 ```bash
-scripts/backup.sh --with-data          # db dump + data/ archive, keep 14
+scripts/backup.sh --with-data          # db dump + host data/ archive, keep 14
 scripts/backup.sh --keep 7             # db only, keep 7
 ```
+
+> **With `docker-compose.desktop.yml` (named volumes):** `--with-data` archives the host `./data`
+> directory, not the Docker-managed `data` volume. Back up the named volume directly via
+> `docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp artex:/app/data ./data`
+> (use `-f docker-compose.ghcr.yml -f docker-compose.desktop.yml` for GHCR), or archive it with
+> `docker run --rm -v <project>_data:/from:ro -v "$PWD/backups":/to alpine tar -czf /to/artex-data.tar.gz -C /from .`
+> (where `<project>_data` is the Compose project's `data` volume — inspect volume names with
+> `docker compose -f docker-compose.yml -f docker-compose.desktop.yml config --volumes` and
+> `docker volume ls`; back up the project's `keys` volume the same way).
 
 Restore into a running stack:
 
@@ -855,6 +898,17 @@ Daily cron example (03:20, operator crontab):
 > `schema.sql` baseline, then any pending numbered migration from `db/migrations/`, in order, each
 > in its own transaction. Restarting the new binary is the upgrade. Back up `./data`, `keys/` and
 > the database before upgrading.
+
+> **On the [Docker Desktop overlay](#docker-desktop-on-windows-and-macos) (Windows/macOS)**, `data`,
+> `keys` and `skills` are named volumes rather than host directories. `data` and `keys` carry across
+> upgrades the same way, but the `skills` volume is seeded from the image only when it is first
+> created, so a newer image's updated built-in skills do not reach an existing volume. After
+> upgrading, either refresh it from a local checkout with `docker compose -f docker-compose.yml -f
+> docker-compose.desktop.yml cp ./skills/. artex:/app/skills`, or — for GHCR installs without a
+> checkout — stop the stack first (`docker compose -f docker-compose.ghcr.yml -f
+> docker-compose.desktop.yml down`, or `-f docker-compose.yml` for local builds) before removing the
+> volume (`docker volume rm <project>_skills`, checking the project's volume name via `docker compose ... config --volumes` / `docker volume ls`) so the next start re-seeds built-in skills from the new
+> image (alternatively, bind-mount a host directory of custom skills).
 
 **Update banner (opt-in, off by default)**: start ARTEX with `ARTEX_UPDATE_CHECK=1` to ask the
 public GitHub releases API for the latest tag, at most once per 24 hours (cached in memory; a
