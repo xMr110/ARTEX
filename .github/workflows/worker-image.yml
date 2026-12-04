@@ -35,16 +35,17 @@ jobs:
             --read-only
             --cap-drop ALL
             --security-opt no-new-privileges
-            --network none
             --tmpfs /tmp:rw,noexec,nosuid,size=512m
             --tmpfs /home/exec:rw,nosuid,size=128m,uid=10001,gid=10001,mode=0700
             --tmpfs /workspace:rw,nosuid,size=128m,uid=10001,gid=10001,mode=0700
           )
-          docker run "${worker_args[@]}" artex-worker:ci bbot --version
+          docker run "${worker_args[@]}" --network none artex-worker:ci bbot --version
+          # Selected modules fetch public data during setup, so give the dry
+          # run network access while retaining the worker's filesystem limits.
           if ! docker run "${worker_args[@]}" artex-worker:ci \
             bbot --dry-run -t example.com \
             -m wafw00f,paramminer_getparams,lightfuzz,sslcert,retirejs \
-            -y --no-deps --no-color > "$RUNNER_TEMP/bbot-worker-dry.log" 2>&1; then
+            -y --no-color > "$RUNNER_TEMP/bbot-worker-dry.log" 2>&1; then
             cat "$RUNNER_TEMP/bbot-worker-dry.log"
             exit 1
           fi

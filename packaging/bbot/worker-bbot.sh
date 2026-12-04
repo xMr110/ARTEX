@@ -26,6 +26,9 @@ done
 if [ ! -f "$config_dir/bbot.yml" ]; then
   {
     printf 'home: /workspace/.bbot\n'
+    # Dependencies are installed into the image at build time. The worker
+    # cannot write to /opt/bbot and must not install packages during a task.
+    printf 'deps:\n  behavior: disable\n'
     proxy_url="${HTTPS_PROXY:-${https_proxy:-}}"
     if [ -n "$proxy_url" ]; then
       printf 'web:\n  http_proxy: "%s"\n' "$proxy_url"
