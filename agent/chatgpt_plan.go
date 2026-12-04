@@ -39,6 +39,11 @@ func newChatGPTPlanProvider(c Config, source chatgptplan.TokenSource, baseURL st
 	if err != nil {
 		return nil, err
 	}
+	if c.HTTPTransport != nil {
+		qt := client.Transport.(quotaAwareTransport)
+		qt.base = c.HTTPTransport
+		client.Transport = qt
+	}
 	endpoint, err := url.Parse(strings.TrimRight(baseURL, "/") + "/responses")
 	if err != nil {
 		return nil, err

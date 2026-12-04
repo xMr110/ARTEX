@@ -26,7 +26,7 @@ const (
 	llmRecordsMigration         = "0001_llm_records.sql"
 	llmUsageMigration           = "0002_llm_usage.sql"
 	legacySubscriptionMigration = "0016_subscription_profiles.sql"
-	subscriptionMigration       = "0025_subscription_profiles.sql"
+	subscriptionMigration       = "0030_subscription_profiles.sql"
 )
 
 // migrationsFS is the embedded migrations directory, rooted so file names are
@@ -181,17 +181,17 @@ func applyMigrations(ctx context.Context, conn *sql.Conn, fsys fs.FS) error {
 	return nil
 }
 
-// The fork shipped subscription profiles as 0016, 0018 and 0020 before
+// The fork shipped subscription profiles as 0016, 0018, 0020 and 0025 before
 // upstream assigned those versions to other changes. Reconcile only the exact
 // published SQL and complete history up to the subscription version. Moving
-// that row to 0025 and applying the missing upstream migrations share one
+// that row to 0030 and applying the missing upstream migrations share one
 // transaction, so a failure leaves the old fork record intact.
 func upgradeLegacySubscriptionMigration(ctx context.Context, conn *sql.Conn, migrations []migration) error {
 	byVersion := make(map[int]migration, len(migrations))
 	for _, m := range migrations {
 		byVersion[m.version] = m
 	}
-	subscription, ok := byVersion[25]
+	subscription, ok := byVersion[30]
 	if !ok || subscription.name != subscriptionMigration {
 		return nil // older/custom manifests, including the old fork manifest
 	}
@@ -199,6 +199,7 @@ func upgradeLegacySubscriptionMigration(ctx context.Context, conn *sql.Conn, mig
 		16: legacySubscriptionMigration,
 		18: "0018_subscription_profiles.sql",
 		20: "0020_subscription_profiles.sql",
+		25: "0025_subscription_profiles.sql",
 	}
 	upstreamNames := map[int]string{
 		16: "0016_chat_bridge_access.sql",
@@ -210,10 +211,15 @@ func upgradeLegacySubscriptionMigration(ctx context.Context, conn *sql.Conn, mig
 		22: "0022_target_gate_backfill.sql",
 		23: "0023_task_scope_operator_approval.sql",
 		24: "0024_task_scope_egress.sql",
+		25: "0025_company_scope_approved.sql",
+		26: "0026_asset_intercept_domain_suffix.sql",
+		27: "0027_intercept_pending_summary.sql",
+		28: "0028_proxy_pool.sql",
+		29: "0029_users.sql",
 	}
 	legacyVersion := 0
 	var legacyChecksum string
-	for _, version := range []int{16, 18, 20} {
+	for _, version := range []int{16, 18, 20, 25} {
 		var name, checksum string
 		err := conn.QueryRowContext(ctx, `SELECT COALESCE(name,''), COALESCE(checksum,'') FROM schema_migrations WHERE version=$1`, version).Scan(&name, &checksum)
 		if err == sql.ErrNoRows {

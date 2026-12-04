@@ -1,6 +1,5 @@
 *.bat text eol=crlf
 *.sh  text eol=lf
-db/migrations/0025_subscription_profiles.sql text eol=lf
+db/migrations/0030_subscription_profiles.sql text eol=lf
 scripts/poc/ export-ignore
 skills/edr-bypass-re/ export-ignore
-skills/php2shell/ export-ignore

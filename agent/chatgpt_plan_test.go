@@ -96,6 +96,33 @@ func TestChatGPTPlanProviderRejectsOtherBaseURLAndMissingLogin(t *testing.T) {
 	}
 }
 
+func TestChatGPTPlanProviderUsesGuardedHTTPTransport(t *testing.T) {
+	blocked := errors.New("model URL guard rejected the request")
+	calls := 0
+	cfg := Config{
+		Model: "gpt-6.1-sol",
+		Retry: RetryConfig{ConnectAttempts: -1},
+		HTTPTransport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			if req.URL.String() != "https://api.openai.com/v1/responses" || req.Header.Get("Authorization") != "Bearer oauth-test" {
+				t.Errorf("unexpected guarded request: %s, auth=%q", req.URL, req.Header.Get("Authorization"))
+			}
+			return nil, blocked
+		}),
+	}
+	p, err := NewChatGPTPlanProvider(cfg, planTokenSource("oauth-test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err = p.Complete(t.Context(), llm.CompletionRequest{Messages: []llm.Message{llm.UserText("hi")}})
+	if !errors.Is(err, blocked) && (err == nil || !strings.Contains(err.Error(), blocked.Error())) {
+		t.Fatalf("guard refusal was lost: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("guard called %d times, want 1", calls)
+	}
+}
+
 func TestChatGPTPlanProviderRejectsIncompleteStream(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
