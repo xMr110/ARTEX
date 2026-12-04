@@ -75,10 +75,13 @@ ARTEX_SANDBOX=off
 ### Tool availability in required mode
 
 Task commands use the tools installed in the worker image. The stock worker
-includes Bash, curl, DNS utilities, Git, jq, Nmap, and Python. The panel and
+includes Bash, curl, DNS utilities, Git, jq, Nmap, Python, and BBOT 3.0.2 with
+its module dependencies installed at build time. The panel and
 worker have separate package lists in [the panel Dockerfile](../Dockerfile) and
 [the worker Dockerfile](../Dockerfile.worker). The task egress policy also
-applies to any runtime dependency downloads initiated inside the worker.
+applies to BBOT module traffic. Modules that contact third-party sources or
+download data during setup can fail when those hosts are outside the approved
+task scope; UDP and raw scans cannot use the worker's TCP proxy.
 
 In required mode, a finding retest gets its own worker, egress proxy and
 workspace at `tasks/retest-<conversation-id>`. Bash and the confined file tools

@@ -35,6 +35,11 @@ a single host.
 6. Module deps are preinstalled in the image, so every run passes `--no-deps`.
    If a module still complains about a dependency, record it as unavailable
    and continue without it: runtime pip does not work under egress allowlists.
+7. In required sandbox mode, the worker proxy permits only approved task
+   destinations. Passive source modules and setup downloads from third-party
+   hosts may be blocked. Record the module as unavailable; a failed source
+   query is not evidence that the target has no findings. Do not widen task
+   scope to make a source module work.
 
 ## Modes and module sets (v3.0.2, all keyless)
 
