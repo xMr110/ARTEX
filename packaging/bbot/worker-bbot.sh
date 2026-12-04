@@ -9,8 +9,17 @@ config_dir="$worker_home/.config/bbot"
 mkdir -p "$bbot_home" "$config_dir"
 
 for dir in tools lib; do
-  if [ -d "/opt/bbot-deps/$dir" ] && [ ! -e "$bbot_home/$dir" ] && [ ! -L "$bbot_home/$dir" ]; then
-    ln -s "/opt/bbot-deps/$dir" "$bbot_home/$dir"
+  if [ -d "/opt/bbot-deps/$dir" ]; then
+    mkdir -p "$bbot_home/$dir"
+    # BBOT creates temporary entries in these directories even with --no-deps.
+    # Keep the directories writable and link only their preinstalled contents.
+    for artifact in /opt/bbot-deps/"$dir"/* /opt/bbot-deps/"$dir"/.[!.]* /opt/bbot-deps/"$dir"/..?*; do
+      [ -e "$artifact" ] || continue
+      dest="$bbot_home/$dir/${artifact##*/}"
+      if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
+        ln -s "$artifact" "$dest"
+      fi
+    done
   fi
 done
 
