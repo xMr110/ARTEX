@@ -44,11 +44,18 @@ RUN set -eux; \
 RUN /opt/bbot/bin/bbot -y --install-all-deps || true; \
     /opt/bbot/bin/bbot -y --install-all-deps --retry-deps || true; \
     /opt/bbot/bin/bbot -y --install-all-deps --retry-deps || true
+# Core setup runs even when module dependencies are disabled. Reuse the
+# successful build-time marker so tasks do not invoke ansible-galaxy.
 RUN set -eux; \
     mkdir -p /opt/bbot-deps; \
     for dir in tools lib; do \
       if [ -d "/root/.bbot/$dir" ]; then cp -a "/root/.bbot/$dir" "/opt/bbot-deps/$dir"; fi; \
     done; \
+    core_cache_key="$(/opt/bbot/bin/python -c 'import mmh3, orjson; from bbot.core.helpers.depsinstaller.installer import DepsInstaller; print(mmh3.hash(orjson.dumps(DepsInstaller.CORE_DEPS, option=orjson.OPT_SORT_KEYS)))')"; \
+    mkdir -p /opt/bbot-deps/cache/depsinstaller; \
+    cp "/root/.bbot/cache/$core_cache_key" "/opt/bbot-deps/cache/$core_cache_key"; \
+    /opt/bbot/bin/python -c 'import json; d=json.load(open("/root/.bbot/cache/depsinstaller/setup_status.json")); assert d.get("ansible:community.general") is True'; \
+    printf '{"ansible:community.general":true}\n' > /opt/bbot-deps/cache/depsinstaller/setup_status.json; \
     chmod -R a+rX /opt/bbot-deps; \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 

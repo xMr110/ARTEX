@@ -8,6 +8,18 @@ bbot_home=/workspace/.bbot
 config_dir="$worker_home/.config/bbot"
 mkdir -p "$bbot_home" "$config_dir"
 
+if [ -d /opt/bbot-deps/cache ]; then
+  mkdir -p "$bbot_home/cache/depsinstaller"
+  for marker in /opt/bbot-deps/cache/*; do
+    [ -f "$marker" ] || continue
+    dest="$bbot_home/cache/${marker##*/}"
+    [ -e "$dest" ] || cp "$marker" "$dest"
+  done
+  if [ ! -f "$bbot_home/cache/depsinstaller/setup_status.json" ]; then
+    cp /opt/bbot-deps/cache/depsinstaller/setup_status.json "$bbot_home/cache/depsinstaller/setup_status.json"
+  fi
+fi
+
 for dir in tools lib; do
   if [ -d "/opt/bbot-deps/$dir" ]; then
     mkdir -p "$bbot_home/$dir"
