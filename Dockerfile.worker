@@ -10,18 +10,50 @@ ARG TARGETOS=linux
 ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-exec-wrap ./cmd/artex-exec-wrap
 
-FROM debian:bookworm-slim
+FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+ARG TARGETARCH
+ARG BBOT_VERSION=3.0.2
+ENV PIP_DEFAULT_TIMEOUT=120 PIP_RETRIES=10
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       bash ca-certificates curl dnsutils git iputils-ping jq netcat-openbsd \
-      nmap openssh-client perl python3 procps; \
+      nmap openssh-client perl procps; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd -g 10001 exec; \
     useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \
     mkdir -p /workspace /home/exec; \
-    chown -R 10001:10001 /workspace /home/exec; \
+    chown -R 10001:10001 /workspace /home/exec
+
+# Match the panel image's pinned BBOT installation. Optional module tools are
+# installed at build time, then copied out of root's BBOT home so the worker can
+# find them even though its own home is a fresh tmpfs at task start.
+COPY requirements-bbot.lock /tmp/requirements-bbot.lock
+RUN set -eux; \
+    python -m venv /opt/bbot; \
+    /opt/bbot/bin/pip install --no-cache-dir --require-hashes -r /tmp/requirements-bbot.lock; \
+    /opt/bbot/bin/python -c 'import bbot, sys; assert bbot.__version__ == sys.argv[1], bbot.__version__' "$BBOT_VERSION"; \
+    rm -f /tmp/requirements-bbot.lock; \
+    if [ "${TARGETARCH:-amd64}" = "arm64" ]; then \
+      apt-get update; \
+      apt-get install -y --no-install-recommends chromium; \
+      rm -rf /var/lib/apt/lists/*; \
+      bbot_dir="$(/opt/bbot/bin/python -c 'import bbot, os; print(os.path.dirname(bbot.__file__))')"; \
+      sed -i 's/linux-x64/linux-arm64/g' "$bbot_dir/modules/retirejs.py"; \
+    fi
+RUN /opt/bbot/bin/bbot -y --install-all-deps || true; \
+    /opt/bbot/bin/bbot -y --install-all-deps --retry-deps || true; \
+    /opt/bbot/bin/bbot -y --install-all-deps --retry-deps || true
+RUN set -eux; \
+    mkdir -p /opt/bbot-deps; \
+    for dir in tools lib; do \
+      if [ -d "/root/.bbot/$dir" ]; then cp -a "/root/.bbot/$dir" "/opt/bbot-deps/$dir"; fi; \
+    done; \
+    chmod -R a+rX /opt/bbot-deps; \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} +
+
+COPY packaging/bbot/worker-bbot.sh /usr/local/bin/bbot
+RUN chmod 0755 /usr/local/bin/bbot
 
 COPY --from=wrap-build /out/artex-exec-wrap /usr/local/bin/artex-exec-wrap
 RUN chmod 0755 /usr/local/bin/artex-exec-wrap

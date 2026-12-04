@@ -1,0 +1,54 @@
+name: worker image
+
+on:
+  push:
+    branches: [main, fix/bbot-worker-image]
+    paths:
+      - Dockerfile.worker
+      - requirements-bbot.lock
+      - packaging/bbot/worker-bbot.sh
+      - .github/workflows/worker-image.yml
+  pull_request:
+    paths:
+      - Dockerfile.worker
+      - requirements-bbot.lock
+      - packaging/bbot/worker-bbot.sh
+      - .github/workflows/worker-image.yml
+  workflow_dispatch:
+
+jobs:
+  bbot-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build the amd64 worker image
+        run: docker build --platform linux/amd64 --file Dockerfile.worker --tag artex-worker:ci .
+      - name: Smoke-test BBOT as the isolated worker user
+        run: |
+          set -euo pipefail
+          worker_args=(
+            --rm
+            --user 10001:10001
+            --read-only
+            --cap-drop ALL
+            --security-opt no-new-privileges
+            --network none
+            --tmpfs /tmp:rw,noexec,nosuid,size=512m
+            --tmpfs /home/exec:rw,nosuid,size=128m,uid=10001,gid=10001,mode=0700
+            --tmpfs /workspace:rw,nosuid,size=128m,uid=10001,gid=10001,mode=0700
+          )
+          docker run "${worker_args[@]}" artex-worker:ci bbot --version
+          if ! docker run "${worker_args[@]}" artex-worker:ci \
+            bbot --dry-run -t example.com \
+            -m wafw00f,paramminer_getparams,lightfuzz,sslcert,retirejs \
+            -y --no-deps --no-color > "$RUNNER_TEMP/bbot-worker-dry.log" 2>&1; then
+            cat "$RUNNER_TEMP/bbot-worker-dry.log"
+            exit 1
+          fi
+          if grep -qE 'Installing|ERRR|CRITICAL' "$RUNNER_TEMP/bbot-worker-dry.log"; then
+            cat "$RUNNER_TEMP/bbot-worker-dry.log"
+            exit 1
+          fi
